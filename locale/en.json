@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Session trash",
+    "description": "Mark archived sessions for deletion, see the mark in the session list, and get the exact prune command. Deleting happens outside the app, with DSH closed. This plugin itself deletes nothing.",
+    "detail": "docs/DETAIL.md"
+  }
+}

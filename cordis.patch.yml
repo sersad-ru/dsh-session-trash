@@ -1,0 +1,10 @@
+# Плагин «Удаление сессий»: метки архивных сессий и подсказка команды.
+# Сам плагин ничего не удаляет — удаление выполняет скрипт scripts/dsh-session-prune.py
+# при выключенном DSH.
+- insert:
+    - id: session-trash
+      name: 'dsh-session-trash'
+      config:
+        strikeTitle: true
+        webPrefix: '/session-trash'
+        healRegistry: true

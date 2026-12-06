@@ -1,0 +1,59 @@
+{
+  "name": "dsh-session-trash",
+  "version": "1.0.0",
+  "description": "DeepSeek Harness plugin: mark archived sessions for deletion, show the mark in the session list, and hand the user the exact prune command. The plugin itself deletes nothing.",
+  "type": "module",
+  "license": "MIT",
+  "author": "sersad",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sersad-ru/dsh-session-trash.git"
+  },
+  "homepage": "https://github.com/sersad-ru/dsh-session-trash#readme",
+  "bugs": {
+    "url": "https://github.com/sersad-ru/dsh-session-trash/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "sessions",
+    "cleanup"
+  ],
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "scripts",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-context-menu",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  }
+}

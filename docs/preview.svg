@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img"
+     aria-label="A marked archived session row with a trash icon in the sidebar list, an arrow leading to the settings page showing a copyable prune command">
+  <rect width="640" height="300" fill="#14171C"/>
+
+  <!-- Левая колонка: список сессий. Строки показаны плашками без надписей. -->
+  <rect x="48" y="58" width="256" height="34" rx="7" fill="#1C2027"/>
+  <rect x="64" y="71" width="132" height="8" rx="4" fill="#4A515C"/>
+
+  <rect x="48" y="98" width="256" height="34" rx="7" fill="#1C2027"/>
+  <rect x="64" y="111" width="160" height="8" rx="4" fill="#4A515C"/>
+
+  <!-- Помеченная архивная строка: плашка темнее, заголовок перечёркнут, справа корзина. -->
+  <rect x="48" y="138" width="256" height="34" rx="7" fill="#22262E"/>
+  <rect x="64" y="151" width="146" height="8" rx="4" fill="#5C6472"/>
+  <line x1="63" y1="155" x2="211" y2="155" stroke="#8B93A1" stroke-width="1.6"/>
+  <g transform="translate(262 145) scale(0.62)">
+    <path d="M12 12.5 h12 l-1.1 15.2 a2.4 2.4 0 0 1 -2.4 2.2 h-5 a2.4 2.4 0 0 1 -2.4 -2.2 Z"
+          fill="none" stroke="#8B93A1" stroke-width="2.1" stroke-linejoin="round"/>
+    <path d="M9.6 11.2 h16.8" fill="none" stroke="#8B93A1" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M14.6 8.2 h6.8 a1.3 1.3 0 0 1 1.3 1.3 v1.7 h-9.4 v-1.7 a1.3 1.3 0 0 1 1.3 -1.3 Z" fill="#8B93A1"/>
+    <path d="M15.7 16.2 v9.4 M20.3 16.2 v9.4" fill="none" stroke="#5A6270" stroke-width="1.7" stroke-linecap="round"/>
+    <path d="M25.4 24.4 l4.6 4.6 M30 24.4 l-4.6 4.6" fill="none" stroke="#E05252" stroke-width="2.1" stroke-linecap="round"/>
+  </g>
+
+  <rect x="48" y="178" width="256" height="34" rx="7" fill="#1C2027"/>
+  <rect x="64" y="191" width="120" height="8" rx="4" fill="#4A515C"/>
+
+  <rect x="48" y="218" width="256" height="34" rx="7" fill="#1C2027"/>
+  <rect x="64" y="231" width="150" height="8" rx="4" fill="#4A515C"/>
+
+  <!-- Стрелка: метка ведёт к странице настроек. -->
+  <path d="M320 155 H352" fill="none" stroke="#5A6270" stroke-width="2" stroke-linecap="round"/>
+  <path d="M348 149 L356 155 L348 161" fill="none" stroke="#5A6270" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Правая колонка: страница настроек. Содержимое показано плашками. -->
+  <rect x="368" y="58" width="224" height="194" rx="10" fill="#1A1E25" stroke="#2C313A" stroke-width="1"/>
+
+  <!-- Заголовок страницы. -->
+  <rect x="384" y="76" width="104" height="10" rx="5" fill="#6E7683"/>
+
+  <!-- Строка таблицы помеченных: заголовок, размер, кнопка снятия метки. -->
+  <rect x="384" y="96" width="192" height="26" rx="6" fill="#22262E"/>
+  <rect x="394" y="105" width="104" height="8" rx="4" fill="#5C6472"/>
+  <rect x="544" y="103" width="24" height="12" rx="6" fill="#2A303A"/>
+
+  <!-- Блок «Как удалить»: подпись и поле команды с кнопкой копирования. -->
+  <rect x="384" y="136" width="72" height="9" rx="4" fill="#5C6472"/>
+
+  <rect x="384" y="154" width="192" height="30" rx="6" fill="#101317" stroke="#2C313A" stroke-width="1"/>
+  <rect x="394" y="163" width="128" height="6" rx="3" fill="#4A515C"/>
+  <rect x="394" y="173" width="72" height="6" rx="3" fill="#3C434E"/>
+
+  <rect x="384" y="192" width="66" height="22" rx="6" fill="#2A303A"/>
+  <rect x="396" y="201" width="42" height="5" rx="2.5" fill="#6E7683"/>
+
+  <!-- Блок «Последний запуск». -->
+  <rect x="384" y="226" width="120" height="7" rx="3.5" fill="#3C434E"/>
+</svg>

@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Временные каталоги тестов
+tests/.tmp/
+tests/_probe*
+tests/_debug*
+
+# Node
+node_modules/
+npm-debug.log*
+
+# DSH
+.plugin-manager/
+
+# Редакторы и ОС
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
