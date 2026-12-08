@@ -1,3 +1,723 @@
+**[Русская версия ↓](#russian)**
+
+<a id="english" name="english"></a>
+
+# dsh-session-trash — deleting DeepSeek Harness sessions
+
+In DSH a session can only be **archived**: there is no deletion API, neither in the
+UI nor in the log backend. The path expected by the developers is to delete archived
+sessions from the outside, with DSH switched off. This project provides two tools for
+that:
+
+* **`scripts/dsh-session-prune.py`** — a script (Python 3.9+, standard library only).
+  Self-contained: it works without the plugin as well.
+* **The `dsh-session-trash` plugin** — lets you mark an archived session "for
+  deletion" in the UI, shows the mark and suggests the command to run. It does not
+  delete anything itself. Installation is described in the "Installation" section
+  above.
+
+Key properties of the script:
+
+* only **archived** sessions are deleted; the source of truth is `storages/workspace.json`
+  at the moment of the run, not the marks file;
+* by default the data is **moved to quarantine** inside `DSH_HOME` instead of being
+  erased: the final deletion is a separate action (`purge`);
+* whenever in doubt the script **changes nothing** and explains the reason;
+* the script **refuses to work** if DSH is running — including the case when it is
+  started from inside DSH itself (for example, from an agent shell).
+
+**Contents**
+
+* [Installation](#installation) — ways to install the plugin, requirements, updating
+* [1. Workflow](#1-workflow)
+* [2. Commands](#2-commands) — including `gc-attachments`, `plugins`, `usage`
+* [3. What exactly changes on disk](#3-what-exactly-changes-on-disk)
+* [4. Restoring](#4-restoring)
+* [5. The "DSH is off" check](#5-the-dsh-is-off-check)
+* [6. Tests](#6-tests)
+* [7. Residual risks and limitations](#7-residual-risks-and-limitations)
+* [8. Development](#8-development)
+* [9. Divergences from the original requirements found during implementation](#9-divergences-from-the-original-requirements-found-during-implementation)
+* [10. Answered questions about DSH behaviour](#10-answered-questions-about-dsh-behaviour)
+* [11. The `dsh-session-trash` plugin](#11-the-dsh-session-trash-plugin)
+* [License](#license)
+
+---
+
+## Installation
+
+### Requirements
+
+| What | Requirement | Why |
+|---|---|---|
+| DeepSeek Harness | **0.2.2-rc.5** or newer | declared in the package's `engines.dsh`; on older versions the slot and registry APIs may differ |
+| Python | **3.9+**, standard library only | for the `dsh-session-prune.py` script |
+| Reading compressed logs | `compression.zstd` (Python 3.14+), the `zstandard` module, or the `zstd` utility in `PATH` | session logs are stored in `.jsonl.zstd`; without a decompressor some commands refuse |
+| pnpm | available in `PATH` | needed by the DSH plugin installer |
+
+The script also works **without the plugin** — the plugin only adds session marking in
+the UI. If you need only the script, copy `scripts/dsh-session-prune.py`.
+
+### Method 1: from GitHub (recommended)
+
+1. Open DSH, select **Plugins** in the sidebar.
+2. Click **Add plugin**.
+3. Paste the repository address:
+
+   ```
+   https://github.com/sersad-ru/dsh-session-trash
+   ```
+
+4. Click **Install**. The installer downloads the package via pnpm and **enables the
+   bundle** automatically; the installation window shows the pnpm output, and
+   **Cancel install** is next to it.
+5. Done: a **"Session deletion"** section appears in Settings, and the context menu of
+   an archived session gets a **"Mark for deletion"** item.
+
+Installing over HTTPS requires access to `github.com`. On a network error or timeout
+DSH offers **Use mainland China mirror** — note that the mirror only substitutes the
+npm registry, not the GitHub repository itself.
+
+### Method 2: from a local directory
+
+This is convenient for installing your own copy or working on the plugin:
+
+1. Download the repository and go to its directory.
+2. **Plugins → Add plugin** → specify the **absolute path** to the directory
+   (for example, `D:\src\dsh-session-trash`) → **Install**.
+
+With this method DSH installs a **link to the directory**: edits to `index.js` and
+`client.js` are picked up by reloading the bundle (Plugins → disable → enable) without
+reinstalling. A DSH restart is needed only when `package.json` changes.
+
+### Method 3: from an agent session
+
+If the `plugin_manager` tool is available in your preset:
+
+```
+plugin_manager  action: install_bundle  target: https://github.com/sersad-ru/dsh-session-trash
+```
+
+For a local directory, specify the absolute path instead of the address.
+
+### Where the script ends up
+
+The plugin computes the path to the script from the place where **the package itself**
+is installed and shows a ready-to-use command on the settings page — there is no need
+to copy it by hand. When installed from GitHub this is a directory inside the DSH
+profile (`<DSH_PROFILE_DIR>/node_modules/dsh-session-trash/scripts/`), when installed
+from a local directory it is your project path.
+
+Python in the command is invoked by the name `python`, so it must be available in
+`PATH` of the shell you run the command from.
+
+### Updating
+
+The repository does not publish versions to the npm registry, and the installation
+spec is not pinned to a specific commit (`github:owner/repo` instead of
+`...#<40 hex>`). Therefore the bundle gets **neither** a **Versions** section **nor**
+an **Update** button, and DSH does not report new commits: updating is done manually.
+
+The procedure when a fix has appeared in the repository:
+
+1. Make sure the change is pushed to the default branch (`main`).
+2. **Plugins → the `dsh-session-trash` card → Remove**.
+3. **Plugins → Add plugin** → `https://github.com/sersad-ru/dsh-session-trash` →
+   **Install**.
+4. **Quit DSH completely** and start it again.
+
+Step 2 is mandatory: installing on top without it is not allowed — with HMR enabled
+the installer refuses with `already-installed` even before downloading the package.
+Step 4 is mandatory as well: installation copies the new files and enables the bundle,
+but **the running process keeps executing the old code** until it is restarted.
+Verified: right after reinstallation the settings section appeared, while the command
+on the page still showed the old path to the script — the correct one appeared only
+after a restart.
+
+Before updating, make sure `marks.json` holds no marks you need — installation replaces
+the package files but does not touch the data in `DSH_HOME/session-trash/` (marks and
+quarantine).
+
+The plugin author should **bump `version` in `package.json`** with every change: DSH
+does not rely on that, but the installed version is visible on the plugin page and makes
+it easy to verify that the update has actually been applied.
+
+### Uninstalling
+
+**Plugins → the plugin card → Remove.** The plugin is unloaded immediately, no restart
+needed: the settings page disappears and its route starts returning 404. The data in
+`DSH_HOME/session-trash/` (marks, quarantine) **remains** — delete the directory
+manually if you do not need it.
+
+---
+
+## 1. Workflow
+
+1. In DSH open the sidebar and enable showing archived sessions:
+   **View options → All conversations (show archived)** (archived sessions are hidden
+   by default).
+2. Archive the sessions you do not need (right click → "Archive").
+3. Mark them "for deletion" — then `--marked` is enough in step 5.
+4. **Quit DSH completely.** Closing the window does not do that: the application keeps
+   running in the background. In Desktop choose **"Quit"** in the application menu or
+   in the tray icon menu.
+5. In an ordinary console (not from a terminal inside DSH) look at the plan and perform
+   the deletion:
+
+   ```console
+   python scripts/dsh-session-prune.py list
+   python scripts/dsh-session-prune.py list --all
+   python scripts/dsh-session-prune.py delete --marked
+   ```
+
+   The script shows the plan, asks for confirmation (you need to type the word `yes`)
+   and moves the data to `session-trash/runs/<runId>/`.
+6. Start DSH. The deleted sessions are gone in every view mode.
+
+The script can check by itself that DSH really is switched off — see section 5.
+
+---
+
+## 2. Commands
+
+Common options are given before or after the command name:
+
+```
+--dsh-home PATH        DSH data directory (default $DSH_HOME, otherwise ~/.dsh)
+--sessions-root PATH   default <dsh-home>/sessions
+--storages-root PATH   default <dsh-home>/storages
+--json                 machine-readable output
+--assume-stopped       skip the R2–R3 heuristic checks (see section 5)
+-v, --verbose
+```
+
+| Command | What it does |
+|---|---|
+| `list [--marked \| --archived \| --all]` | shows sessions: id, title, project, size, activity date, mark, number of children. Read-only |
+| `delete (--marked \| --id ID… \| --all-archived \| --interactive) [--dry-run] [--yes] [--purge] [--ignore-schedules] [--skip-children-check]` | moves the selected archived sessions to quarantine (or erases them with `--purge`) |
+| `restore RUN_ID [--id ID…] [--yes]` | returns the sessions of a run from quarantine to their previous places; also returns attachment objects moved by `gc-attachments` |
+| `purge (RUN_ID \| --all \| --older-than DAYS) [--yes]` | erases run directories entirely |
+| `runs` | table of runs: date, mode, status, number of sessions, occupied space |
+| `usage [--deep]` | how much space the quarantine and (with `--deep`) attachments take. Read-only |
+| `gc-attachments [--purge-gc] [--yes]` | removes attachment objects that nothing references: to quarantine or immediately (`--purge-gc`) |
+| `plugins [--clean] [--yes]` | shows (and with `--clean` removes) records about deleted sessions in third-party plugin data |
+| `doctor [--fix] [--yes]` | checks the consistency of the service files; `--fix` repairs them |
+
+Useful examples:
+
+```console
+# change nothing, only look at the plan
+python scripts/dsh-session-prune.py delete --id session-0123abcd-... --dry-run
+
+# delete everything archived
+python scripts/dsh-session-prune.py delete --all-archived
+
+# pick from the list by hand
+python scripts/dsh-session-prune.py delete --interactive
+
+# delete without quarantine (irreversible)
+python scripts/dsh-session-prune.py delete --marked --purge
+
+# restore the last run
+python scripts/dsh-session-prune.py runs
+python scripts/dsh-session-prune.py restore 20261206-171500-ab12
+
+# erase old quarantines for good
+python scripts/dsh-session-prune.py purge --older-than 30
+
+# see how much space the quarantine and attachments take
+python scripts/dsh-session-prune.py usage --deep
+
+# remove attachment objects that nobody references any more
+python scripts/dsh-session-prune.py gc-attachments
+
+# look for traces of deleted sessions in third-party plugin data
+python scripts/dsh-session-prune.py plugins
+python scripts/dsh-session-prune.py plugins --clean
+
+# check and repair the service files
+python scripts/dsh-session-prune.py doctor
+python scripts/dsh-session-prune.py doctor --fix
+```
+
+### Attachment garbage collection (`gc-attachments`)
+
+DSH attachments are content-addressed: one object is shared by all sessions and forks
+and is **never deleted automatically**. The command removes only those objects whose
+identifier `sha256:<64 hex>` appears **nowhere** in the remaining data — neither in
+live logs, nor in quarantine, nor in the projection cache.
+
+Safety is more important than completeness: if the `.zstd` decompressor is unavailable
+or even one file with references has not been read, the command **refuses** (exit
+code 4) and touches nothing. Otherwise an object that looked like garbage could be in
+use in an unread log. The objects found are moved to quarantine (`restore` puts them
+back), `--purge-gc` erases them immediately.
+
+### Cleaning third-party plugin data (`plugins`)
+
+Deletion removes the session from the DSH registry, but third-party plugins store their
+data separately and know nothing about it. The command looks for records about already
+deleted sessions according to the rule registry "file → how to remove the record" and
+removes them only with `--clean`.
+
+Currently there is one rule — `routerai/costs.json` (cost per session, the top-level
+key = session id). By default the command **only shows** what it has found. The file is
+rewritten in the same format and only if it has not changed since it was read.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success, or nothing to do, or `--dry-run` |
+| 1 | Unexpected error |
+| 2 | Argument error |
+| 3 | DSH is running, or that cannot be ruled out |
+| 4 | Data format not supported (version, corrupted JSON, violated invariants) |
+| 5 | Partially done: some sessions were skipped (reasons in the report) |
+| 6 | Cancelled by the user |
+
+In `--json` mode stdout always contains exactly one JSON document; the confirmation
+prompt goes to stderr, so the output can be safely piped into another tool.
+
+---
+
+## 3. What exactly changes on disk
+
+The feature directory is `<DSH_HOME>/session-trash/` (it is deliberately **not** inside
+`sessions/` or `storages/`, otherwise DSH would take it for a project or for a storage
+unit):
+
+```
+session-trash/
+  marks.json                 # plugin marks; the script removes deleted ids
+  last-run.json              # the result of the last run; read by the plugin
+  runs/<runId>/
+    manifest.json            # journal and inventory of the run
+    backups/workspace.json   # copy of the registry before the edit
+    sessions/<project>/<id>/ # moved session directories
+    projcache/<name>.json    # moved projection cache files
+```
+
+`runId` looks like `YYYYMMDD-HHMMSS-<4 hex>`. All JSON files of the feature are written
+as UTF-8 without BOM, LF, 2-space indentation, through a temporary file and
+`os.replace`.
+
+What `delete` does:
+
+1. moves the session directory and its projection cache files to quarantine (order:
+   subagent child sessions first, then the root one);
+2. removes the id from `archivedSessionIds`, `pinnedSessionIds` and `sessionIds` in
+   `storages/workspace.json`, updating `updatedAt` only for those workspaces that
+   really changed; the other keys and the order are kept as they are;
+3. removes the marks of deleted root sessions from `marks.json`;
+4. deletes the spill directories of these sessions in the temporary directory, if any;
+5. lists the files under `DSH_HOME` that still contain references to deleted ids
+   (for example `routerai/costs.json`) **without modifying them**;
+6. writes `manifest.json` and `last-run.json`.
+
+The order "session files first, registry last" is deliberate: a registry reference to a
+non-existent log is harmless (DSH filters it out), while the opposite situation — a log
+with no registry entry — would bring the session back into the list as a non-archived
+one.
+
+`workspace.json` is protected against a race: the script remembers `(mtime, size)` when
+reading and compares them right before replacing the file. If the file has changed (for
+example, DSH did start after all), nothing is written and code 3 is returned.
+
+---
+
+## 4. Restoring
+
+The data in quarantine is ordinary directories; nothing is compressed or encrypted.
+
+```console
+python scripts/dsh-session-prune.py runs
+python scripts/dsh-session-prune.py restore 20261206-171500-ab12
+```
+
+`restore` returns the directories to their previous places, restores the projection
+cache files and **merges** the entries into `workspace.json` (it does not replace it
+with the backup copy: the registry may have changed after the deletion). The archived
+session gets its previous number in `sessionIds` back. `--id` restores only the
+specified sessions together with their children. Marks are not restored.
+
+With `--purge` the data is erased immediately, and `restore` refuses for such a run.
+
+---
+
+## 5. The "DSH is off" check
+
+It is performed by `delete`, `restore` and `doctor --fix`. The checks run in order, and
+any positive one means a refusal with code 3:
+
+* **R0 — started from inside DSH** (bypass forbidden, `--assume-stopped` has no
+  effect). If the environment contains `DSH_SHELL` or `DSH_SESSION_ID` and the target
+  data directory matches the one the process environment gives, the script refuses to
+  work.
+* **R1 — session locks** (bypass forbidden). The script checks the write lock of every
+  session directory: on Windows it is a named kernel semaphore, on POSIX it is `flock`
+  on the `session.lock` file. At least one held lock means DSH is running.
+* **R2 — a running Desktop.** The sign is the `lockfile` in the Electron profile
+  directory (`%APPDATA%\@deepseek-ai\dsh-desktop` on Windows,
+  `~/Library/Application Support/@deepseek-ai/dsh-desktop` on macOS) exists **and is
+  held by a process**. A file left over after the application crashed does not cause a
+  refusal. On Linux/macOS the `SingletonLock` branch **has not been verified on a live
+  installation**.
+* **R3 — processes** (heuristic). DeepSeek Harness processes are searched for
+  (`tasklist` and `Win32_Process` on Windows, `/proc/<pid>/cmdline` on Linux, `ps` on
+  macOS). A failure of the polling itself is a warning, not a refusal. The process list
+  **has not been verified on a live installation** (the corresponding requests are
+  forbidden in the agent sandbox).
+
+`--assume-stopped` disables only R2 and R3 (in case of a false positive) and requires
+an additional confirmation with the word `yes`, even if `--yes` is given.
+
+Before moving a directory the script takes the lock of that session itself and holds it
+until the end of the operation: if that fails, the session is busy and is skipped.
+
+---
+
+## 6. Tests
+
+```console
+python -m unittest discover -s tests -v
+```
+
+The tests build a synthetic `DSH_HOME` in a temporary directory and run the script with
+an explicit `--dsh-home`. **The real `~/.dsh` is never touched by the tests.** Covered,
+among other things: deletion and the reasons for skipping, subagent children and
+historical forks, `--dry-run`, `restore`, `purge`, versions and invariants of
+`workspace.json`, the write format, schedules, marks, locks, starting from inside DSH,
+`doctor --fix`, name encoding and unavailability of title reading.
+
+Run status: **61 tests, all pass; 2 are skipped by platform** — `flock` (POSIX) and
+creating symbolic links (needs special rights on Windows). On Linux and macOS the suite
+**has not been run**.
+
+There are also checks without Python — they need neither DSH nor a browser and run with
+ordinary `node`:
+
+```console
+node tests/test_client_store.mjs     # UI logic: marks, quarantine
+node tests/test_host_quarantine.mjs  # safety of erasing the quarantine
+node tests/test_quarantine_e2e.mjs   # end-to-end work with the quarantine
+```
+
+Live acceptance was passed on 2026-12-06 on the real `~/.dsh`: deleting sessions,
+restoring, protection against a running DSH and the work of the plugin. The protocol
+and results are in [ACCEPTANCE.md](ACCEPTANCE.md).
+
+---
+
+## 7. Residual risks and limitations
+
+* The "DSH is off" check **is not absolute**: an instance running under another user or
+  in another logon session is not visible to checks R1–R3 (the `Local\` namespace on
+  Windows spans one logon session).
+* **Attachments of deleted sessions stay on disk.** The objects in `attachments/` are
+  content-addressed and shared by all sessions and forks, so `gc-attachments` removes
+  only those that nothing references any more, and refuses to work if even one log has
+  not been read.
+* **Third-party plugin data remains** until `plugins --clean` is executed: for example,
+  the keys of deleted ids in `routerai/costs.json`. The rule for each plugin is defined
+  manually — other people's files are not parsed automatically.
+* **The quarantine takes up space** until `purge` is executed (or the erase button on
+  the settings page).
+* The script does not parse `cordis.patch.yml`: if the `sessions` and `storages` roots
+  are overridden in the profile, set them with the `--sessions-root` and
+  `--storages-root` options.
+* An unsupported version of `storages/workspace.json` (version 2 is supported at the
+  moment) — a refusal with code 4, not an attempt to guess the format. After a DSH
+  update the format is worth re-checking.
+* Attachments are removed only by the `gc-attachments` command and only those that are
+  referenced no more; the script does not touch `cache/`, and third-party plugin data
+  only according to the `plugins` rules.
+* The Desktop browser storage may keep session orders with old ids; it is considered
+  harmless.
+
+---
+
+## 8. Development
+
+```
+dsh-session-trash/
+  index.js                       # host part of the plugin
+  client.js                      # client part of the plugin (UI)
+  cordis.patch.yml               # the plugin line in the DSH profile
+  package.json                   # package and bundle manifest
+  icon.svg                       # plugin icon
+  locale/                        # titles and descriptions for the Plugin Manager
+  docs/DETAIL.md                 # text on the plugin page
+  scripts/dsh-session-prune.py   # the deletion script (works without the plugin too)
+  tests/fixtures.py              # synthetic DSH_HOME generator
+  tests/test_prune.py            # automated tests of the script
+  tests/test_stage3.py           # attachments and third-party plugin data
+  tests/test_client_store.mjs    # client logic without a browser
+  tests/test_host_quarantine.mjs # safety of erasing the quarantine
+  tests/test_quarantine_e2e.mjs  # end-to-end work with the quarantine
+  ACCEPTANCE.md                  # live acceptance protocol
+  LICENSE
+  README.md
+```
+
+Rules for working on the project:
+
+* never run the script in modifying mode against the real `~/.dsh` — only against a
+  synthetic directory or a copy, with an explicit `--dsh-home`;
+* the real deletion is performed only by the user, by hand, with DSH switched off;
+* DSH and profile files (`cordis.patch.yml`, the profile's `package.json`,
+  `storages/*`) are not edited by hand;
+* the encoding of directory names in the fixtures is implemented as an independent port
+  from DSH: if the fixture imported the script under test, an encoding error would be
+  masked on both sides.
+
+---
+
+## 9. Divergences from the original requirements found during implementation
+
+They are recorded here because some of the requirements turned out to be wrong for a
+real DSH installation, and these divergences are worth knowing for whoever maintains
+the project.
+
+1. **Desktop has no persistent log on disk.** The requirement "look at the DSH log" is
+   impossible: verified on the 0.2.2-rc.5 installation, the
+   `%APPDATA%\@deepseek-ai\dsh-desktop\logs\` directory contains only crash reports
+   (`crash-<time>-<source>.log`), which are written on a failure. The DSH host output is
+   read as the process stdout and is not saved to disk. Therefore the "no errors" check
+   is performed indirectly: no registry error dialog, no new `crash-*.log`, no
+   "dangling" reference in `workspace.json`.
+2. **R2 (H1): the sign of a running Desktop has been refined.** "The `lockfile` exists"
+   has been replaced with "exists **and** is held by a process": it has been verified
+   that with DSH running the file cannot be opened even for reading (error 5), while a
+   file left after a crash does not cause a refusal. This closes H1 without an
+   experiment of quitting DSH.
+3. **`missing` is not a partial success.** If the session directory is absent but the
+   id is in the registry, the goal has been achieved (the id is cleaned out, and
+   `deleted` in `last-run.json` includes such ids), so code 0 is returned, not 5.
+4. **Confirmation with `--assume-stopped`.** Clause 5.4 requires the word `yes` even
+   with `--yes`; in `--json` mode the prompt is printed to stderr so that stdout stays
+   exactly one JSON document.
+5. **Python in an ordinary console.** Desktop ships its own Python 3.12.14
+   (`resources\runtime\primary-runtime\dependencies\python`), which lacks
+   `compression.zstd`. That Python is not on PATH, so an ordinary console picks the
+   system Python 3.14.7 with `.zstd` support. If the script is run with DSH's embedded
+   Python, reading compressed logs will be unavailable — the script reports that and
+   refuses (code 4), as clause 5.5 provides.
+6. **The "Quit and delete" button (clause 7.3) will not be made — by the user's
+   decision.** The reasoning:
+
+   * the plugin **has no built-in way to terminate DSH**: there is none among the Host
+     services and events, and `app.quit` belongs to Electron and is not available to the
+     plugin. It would have taken either killing the DSH process forcibly (the risk of
+     losing unsaved data — exactly what the "DSH is off" check protects against) or
+     starting a detached process that waits for the exit and only then cleans up;
+   * the script **already requires** DSH to be off and can check that (section 5), so
+     automation adds little: the user still has to quit;
+   * the quarantine erase button covers this task differently and more safely: the
+     quarantine lies in the plugin directory, DSH does not read it, so erasing works
+     **straight from the UI, without quitting** (see section 11).
+
+   Instead of the button the page has ready-to-use commands with copy-to-clipboard —
+   including the deletion command and the run restoration command. That is enough: the
+   "quit DSH" step remains a conscious action of the user.
+
+---
+
+## 10. Answered questions about DSH behaviour
+
+Questions that were hypotheses during development and now have an answer obtained on a
+live 0.2.2-rc.5 installation.
+
+| № | Question | Answer |
+|---|---|---|
+| **H1** | Does `lockfile` exist only while Desktop is running | **Yes.** The sign has been refined to "exists **and** is held by a process"; confirmed live: `lockfile` is held while DSH is running, a file left after a crash does not cause a refusal |
+| **H2** | DSH process names under `dsh web` | **Partially.** On Windows the process check worked and found 5 `DeepSeek Harness.exe` processes; the names on Linux/macOS have not been verified |
+| **H4** | Are subagent child sessions listed in the workspace `sessionIds` | **No.** The child subagent was absent both from `sessionIds` and from `archivedSessionIds`, yet it was deleted together with the root (the title contains `origin: "subagent"` and `parentSession`) |
+| **H7** | Is a fork independent of its parent's file | **Yes.** After the parent was deleted the fork (`isSeeded: true`) remained intact and contained 45 records / 105 094 bytes of unpacked log — the history is copied into the fork |
+| **H8** | How DSH behaves with "dangling" ids | **Harmlessly.** After three deletions and one restoration there are no discrepancies: 14 directories, 14 ids in the registry, no "dangling" references and no `filtered session` warnings appeared |
+
+Still open: **H3** (`schedule.json` on real data — the user has no such file, the
+structure has not been verified), **H5** (titles of generations v0–v3), **H9** (the
+Desktop browser storage), **H10** (future DSH versions).
+
+---
+
+## 11. The `dsh-session-trash` plugin
+
+The plugin deletes nothing: it marks archived sessions and shows the command.
+Installation is described above, in the **"Installation"** section.
+
+### What the user sees
+
+1. Sidebar → **View options → All conversations (show archived)** — archived sessions
+   are hidden by default.
+2. Right click on an archived session → **"Mark for deletion"**. The item exists only
+   for archived sessions; a trash can icon appears in the row and the title is struck
+   through.
+3. Right click → "Unmark" removes it.
+4. **Settings → "Session deletion"**: a table of marked sessions (title, project, size,
+   mark date, number of children, unmark button), "Clear all marks", the "How to delete"
+   block with the command and a copy button, the "Last run" block with the restore
+   command and the **"Quarantine"** block.
+5. The **"Quarantine"** block shows how much space the deleted sessions take and lets
+   you erase them for good — without quitting DSH. The "Erase permanently" button asks
+   for confirmation and names the volume being freed. While the quarantine is intact,
+   any session from it can be returned with the `restore` command; after erasing — no.
+6. **Unarchiving a marked session removes the mark for good** (the
+   `workspace/session-unarchiving` event handler). If the same session is later put back
+   into the archive, the mark does **not** appear — it is set anew. The meaning: a mark
+   means "delete this archived session", while unarchiving means "it is still needed".
+   Otherwise a session returned to work would keep an invisible deletion request and get
+   the mark again without an explicit user action.
+
+### How it is built
+
+| Part | What it does |
+|---|---|
+| `index.js` | reads and writes `<DSH_HOME>/session-trash/marks.json` (schema 1) through a temporary file and `rename`; serves five routes under `webPrefix`; removes the mark on the unarchiving event; computes the volume and erases the quarantine; at start compares the marks with the registry and, with `healRegistry`, removes a "dangling" archive reference from `last-run.json` |
+| `client.js` | five points: an icon for the menu (`contextMenu.icon`), a session menu item (`order: 650` — after the built-in "Archive" with `600`), an icon in the row (`sidebar.session.row.trailing`), a row in the hover card, the settings page; plus one `<style>` in `shell.overlay` for the strike-through |
+| `locale/en.json`, `locale/ru.json` | only `meta.title` / `meta.description` / `meta.detail` — the Plugin Manager reads them without loading the code. The UI strings live in `client.js` and go through `ctx.locale` |
+
+The requests are protected the same way as in built-in plugins:
+`connection.requestRejection` (401/403 refusal) and an `Origin`/`Host` match check; the
+request body is limited to 64 KiB. Route registration is done through `ctx.effect`, so
+unloading the plugin removes the route.
+
+### Quarantine on the settings page
+
+The page shows how much space the quarantine takes and lets you erase it **without
+quitting DSH**. That is possible because the quarantine lies in the plugin's own
+directory (`session-trash/runs/`), which DSH neither reads nor caches — unlike session
+deletion, which needs the logs, the projection cache and the registry.
+
+Erasing is irreversible, so the button asks for confirmation in a second step, and the
+size is fixed at the moment of the question. Run identifiers come from the client, so
+they are checked twice: by shape (`YYYYMMDD-HHMMSS-<4 hex>`) and by confinement inside
+the quarantine directory — `..`, an absolute path, a foreign name and a link outside are
+rejected without erasing anything. No more than 500 runs are accepted per request. This
+is covered by `tests/test_host_quarantine.mjs`.
+
+### What has been verified for the plugin
+
+Verified in this session:
+
+* `install_bundle` → `application: applied`; after reloading the bundle again `applied`,
+  no warnings;
+* the route answers **401** without authorization, whereas a foreign path under the same
+  host — **404**: the route is registered and the protection works;
+* slot inspection confirmed all five points, all `active: true`:
+  `session-trash.marker` (`sidebar.session.row.trailing`, order 100),
+  `session-trash.hover`, `session-trash.mark` (`contextMenu.icon`),
+  `session-trash.strike` (`shell.overlay`, order 900) and the page `session-trash`
+  (`settings.section`, order 40);
+* the host-side logic was run through 25 checks on stub services (marks, subagent
+  descendants two levels deep, `not-found` / `not-archived` / `subagent-child`, removing
+  a mark by event, a foreign `Origin` → 403, `healRegistry`, mark reconciliation, a
+  foreign `schema`, an empty `webPrefix`);
+* the client store logic was run through 27 checks (`tests/test_client_store.mjs`, no
+  browser): the mark is visible only on an archived session, unarchiving removes the
+  icon and the strike-through, a late server response does not bring the mark back to a
+  non-archived session, returning a session to the archive does not resurrect a removed
+  mark, before the host answers about the archive set the marks are not lost;
+  separately — the quarantine block: an empty quarantine, showing the volume, the erase
+  button **asks for confirmation**, cancelling erases nothing, and confirmation passes
+  the correct ids;
+* the safety of erasing the quarantine was run through 41 checks
+  (`tests/test_host_quarantine.mjs`): `..`, an absolute path, a foreign name, an empty
+  string, a nested path and a link outside are rejected without erasing anything;
+  malformed request bodies and an overflowing list give 400; foreign directories in
+  `runs/` are not counted as runs; a missing quarantine is not an error;
+* end-to-end work with the quarantine was verified separately
+  (`tests/test_quarantine_e2e.mjs`) on a synthetic quarantine: the volume matches an
+  independent recalculation, erasing removes exactly the chosen run and returns the new
+  state to the client;
+* `client.js` has no imports of DSH packages and no literal colours in the UI — only the
+  `--dsw-alias-*` tokens (the icon is drawn with `currentColor`).
+
+**Where to find the page:** **Settings** (the gear at the bottom of the left panel) →
+in the list of sections the row **"Session deletion"**, order 40 — after "Models",
+"Plugins", "Agent presets" and "Proxy".
+
+**Not verified (a live browser is needed):** how the icon and the strike-through look in
+the light and dark themes, whether the hover card row is readable at the real panel
+width, how the settings page behaves with a large number of marks and on a narrow
+screen. Inspection and syntax do not establish that.
+
+### Fixed defects
+
+1. **The mark was not removed in the UI after unarchiving** (found by the user). The
+   host removed the mark correctly — the `workspace/session-unarchiving` handler
+   worked, and `marks.json` became empty. But the client store re-read the state only at
+   start, after its own mutations and when focus returned to the window, while
+   unarchiving is a DSH action, not a plugin one. Fixed: the store subscribes to the
+   built-in archive source (`ctx.workspaces.list`) and shows the mark only on a session
+   that is still archived.
+
+2. **The mark came back when a session was returned to the archive** (found by the
+   user). A continuation of defect 1: the filter was applied only when displaying, while
+   the mark itself stayed in the client cache. Therefore after "mark → unarchive →
+   archive again" the session instantly got a mark that was no longer on disk:
+   the host removes the mark on unarchiving. The consequence was practical — such a
+   list looked marked, while `delete --marked` would silently skip these sessions,
+   because they are not in `marks.json`.
+   Fixed: the mark of a non-archived session is not hidden but **forgotten**. Separately
+   taken into account is that the archive set does not arrive at once: before the host
+   answers (`phase: pending`) it is empty and means nothing, so in that state the marks
+   are not filtered — otherwise an empty set on page load would wipe them all.
+   Both halves are covered by `tests/test_client_store.mjs`, including the user's
+   scenario as a whole.
+
+3. **A literal colour in the icon.** The red cross was set as `#E05252`; replaced with
+   `currentColor` so the icon follows the theme.
+
+4. **A non-obvious path to marking.** Archived sessions are hidden by default, so a hint
+   has been added to the settings page on how to enable showing them and where to look
+   for the menu item, as well as an explicit statement that the plugin deletes nothing.
+
+5. **The icon in the row was visually half the size of the built-in one** (noticed by
+   the user). The cause turned out to be not the pixel size but the box fill: the
+   geometry was drawn in `viewBox="0 0 36 36"`, whereas the ink occupied only 22.65
+   units — 63% of the box. At `size=13` that gave ~8.2 px of drawing against ~12.5 px
+   for the built-in archive icon (`size={14}`, almost full fill), and thin strokes
+   (0.87 px instead of 1.4) reinforced the impression of smallness.
+   Fixed: the `viewBox` was cropped to `"8 8 24 24"` — the geometry is the same, the
+   fill became 94%; the sizes were brought to the built-in ones (`14` in the row and the
+   context menu — like `IconArchiveOutlineRegular` and `ContextMenuApplicationIcon`,
+   `12` in the hover card, where the text is 12 px). The drawing grew by **62%**
+   (8.2 → 13.2 px) and reads on par with the built-in icons.
+   The plugin icon for the Plugin Manager (`icon.svg`) is deliberately left with
+   margins: `references/artwork.md` requires the ink to occupy 18–22 units out of 36,
+   while the tile and the background are drawn by the Plugin Manager itself.
+
+### Known limitations
+
+* The strike-through of the title is a decorative CSS rule keyed on the row attribute
+  `data-row-key="session:<id>"` and the second child `span` (verified against
+  `Rows.tsx` 0.2.2-rc.5). If the row markup changes, the rule will simply stop
+  applying; the main sign — the icon in the row — will remain.
+* The plugin deletes nothing and cannot delete anything itself: this is a deliberate
+  limitation, so that an accidental click in the UI does not lead to data loss. Deletion
+  is always performed by the script, and only with DSH switched off.
+* `routerai/costs.json` and similar third-party plugin files are not modified by the
+  script without an explicit `plugins --clean` command; without it it only lists what it
+  has found in the report.
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 sersad
+
+The project is not affiliated with DeepSeek and is distributed as is, without
+warranties. Deleting sessions is irreversible after `purge` — check the plan the script
+prints before every operation.
+
+---
+
+<a id="russian" name="russian"></a>
+
+**↑ [English version](#english)**
+
 # dsh-session-trash — удаление сессий DeepSeek Harness
 
 В DSH сессию можно только **архивировать**: API удаления нет ни в интерфейсе, ни в
